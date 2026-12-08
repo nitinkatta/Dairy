@@ -1,0 +1,80 @@
+name: Build Project 40 APK
+
+on:
+  push:
+    branches: [project40-app]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: p40-apk
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      P40_VERSION_CODE: ${{ github.run_number }}
+      P40_VERSION_NAME: 1.0.${{ github.run_number }}
+      APP_VERSION: 1.0.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install web dependencies
+        run: npm ci
+
+      - name: App icon (from icon/icon.png)
+        run: |
+          pip install pillow fonttools
+          python scripts/make_icons.py
+
+      - name: Build web app
+        run: npm run build
+
+      - name: Sync into Android project
+        run: npx cap sync android
+
+      - name: Build APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Rename APK
+        run: |
+          mkdir -p out
+          cp android/app/build/outputs/apk/release/app-release.apk out/Project40.apk
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Project40-apk
+          path: out/Project40.apk
+
+      - name: Publish download (GitHub Release)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: project40-v1.0.${{ github.run_number }}
+          name: Project 40 — v1.0.${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          make_latest: true
+          body: |
+            Project 40 Android app.
+            Phone par download karke install karo. Purana version installed ho toh upar se install ho jayega — data safe rahega.
+          files: out/Project40.apk
