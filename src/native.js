@@ -6,6 +6,9 @@ import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { AppLauncher } from '@capacitor/app-launcher';
 import { App } from '@capacitor/app';
+import { Contacts } from '@capacitor-community/contacts';
+import { flattenContacts, searchContacts } from './contacts-util.js';
+export { searchContacts };
 
 export const isNative = Capacitor.isNativePlatform();
 export { App, LocalNotifications };
@@ -182,4 +185,59 @@ export async function setBars(dark) {
 
 export function haptic() {
   try { navigator.vibrate && navigator.vibrate(12); } catch {}
+}
+
+// ---------- phone book ----------
+
+let contactsCache = null;
+let contactsLoading = null;
+
+/** 'granted' | 'denied' | 'prompt' | 'web' */
+export async function contactsPermission(request = false) {
+  if (!isNative) return 'web';
+  try {
+    let p = await Contacts.checkPermissions();
+    if (p.contacts !== 'granted' && request) p = await Contacts.requestPermissions();
+    return p.contacts === 'granted' ? 'granted' : p.contacts === 'denied' ? 'denied' : 'prompt';
+  } catch (e) {
+    console.warn('contacts permission', e);
+    return 'denied';
+  }
+}
+
+/** Loads (and caches) every contact that has a phone number. Returns [] if no permission. */
+export async function loadContacts({ request = false, force = false } = {}) {
+  if (!isNative) return [];
+  if (contactsCache && !force) return contactsCache;
+  if (contactsLoading) return contactsLoading;
+  contactsLoading = (async () => {
+    try {
+      const perm = await contactsPermission(request);
+      if (perm !== 'granted') return [];
+      const r = await Contacts.getContacts({ projection: { name: true, phones: true } });
+      contactsCache = flattenContacts(r.contacts);
+      return contactsCache;
+    } catch (e) {
+      console.warn('contacts load failed', e);
+      return [];
+    } finally {
+      contactsLoading = null;
+    }
+  })();
+  return contactsLoading;
+}
+
+/** Opens the phone's own contact picker. Returns [{name, number}] (one per number) or null. */
+export async function pickContact() {
+  if (!isNative) return null;
+  try {
+    const r = await Contacts.pickContact({ projection: { name: true, phones: true } });
+    const rows = flattenContacts([r.contact]);
+    if (rows.length) return rows;
+    const name = r.contact && r.contact.name && r.contact.name.display;
+    return name ? [{ name, number: '' }] : null;
+  } catch (e) {
+    if (!/cancel/i.test(String(e && e.message))) console.warn('pick contact', e);
+    return null;
+  }
 }

@@ -1,9 +1,9 @@
-import { useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useState } from 'preact/hooks';
 import { useStore, update, STATUS, STATUS_ORDER, saveImage, deleteImage, upsertParty, getImage } from '../store.js';
 import { nav } from '../nav.js';
 import { today, addDays, fmtDay, dueLabel, uid, diffDays, fmtTime } from '../date.js';
-import { Header, Icon, WaIcon, Chip, Badge, Field, Thumb, Img, Sheet, PhotoViewer, Empty, Section, toast, ask, askText } from '../ui.jsx';
-import { takePhoto, whatsapp, call, shareText } from '../native.js';
+import { Header, Icon, WaIcon, Chip, Badge, Field, Thumb, Img, Sheet, PhotoViewer, Empty, Section, toast, ask, askText, say } from '../ui.jsx';
+import { takePhoto, whatsapp, call, shareText, isNative, loadContacts, searchContacts, pickContact, contactsPermission } from '../native.js';
 import { defaultReminders, reminderFireTime, reminderLabel, notifPermission, askNotifPermission } from '../reminders.js';
 
 // ---------------------------------------------------------------- list
@@ -227,7 +227,40 @@ export function OrderForm({ params }) {
   const [remOpen, setRemOpen] = useState(null);
   const [sugOpen, setSugOpen] = useState(false);
   const [viewer, setViewer] = useState(null);
+  const [contacts, setContacts] = useState([]);
+  const [cPerm, setCPerm] = useState('granted');
+  const [multi, setMulti] = useState(null);
   const set = (k, v) => setF((x) => ({ ...x, [k]: v }));
+
+  useEffect(() => {
+    if (!isNative) return;
+    contactsPermission(false).then((p) => {
+      setCPerm(p);
+      if (p === 'granted') loadContacts().then(setContacts);
+    });
+  }, []);
+  const askContacts = async () => {
+    const rows = await loadContacts({ request: true, force: true });
+    setContacts(rows);
+    const p = await contactsPermission(false);
+    setCPerm(p);
+    if (p !== 'granted') say('Phone book ki permission nahi mili.\n\nPhone Settings → Apps → Project 40 → Permissions → Contacts → Allow karo, phir app dobara kholo.');
+  };
+  const onPartyFocus = () => {
+    setSugOpen(true);
+    if (isNative && cPerm === 'prompt' && !contacts.length) askContacts();
+  };
+  const useContact = (c) => {
+    setF((x) => ({ ...x, party: c.name, phone: c.number || x.phone }));
+    setSugOpen(false);
+  };
+  const openPicker = async () => {
+    const rows = await pickContact();
+    if (!rows || !rows.length) return;
+    if (rows.length === 1) useContact(rows[0]);
+    else setMulti(rows);
+  };
+  const cSugg = f.party.trim().length >= 2 ? searchContacts(contacts, f.party, 20) : [];
 
   const sugg = f.party.trim().length >= 1 ? s.parties.filter((p) => p.name.toLowerCase().includes(f.party.trim().toLowerCase()) && p.name !== f.party).slice(0, 5) : [];
 
@@ -272,19 +305,32 @@ export function OrderForm({ params }) {
     <div class="page form">
       <Header title={existing ? 'Order edit' : 'Naya order'} onBack={() => nav.back()} />
 
-      <Field label="Party ka naam *">
+      <Field label="Party ka naam *" hint={isNative && cPerm !== 'granted' ? null : (isNative ? 'Naam likhte hi phone book se number aa jayega' : null)}>
         <div class="ac">
-          <input class="inp" value={f.party} placeholder="Jaise: Shree Jewellers, Sojati Gate" onInput={(e) => { set('party', e.target.value); setSugOpen(true); }} onBlur={() => setTimeout(() => setSugOpen(false), 150)} />
-          {sugOpen && sugg.length ? (
+          <div class="row gap">
+            <input class="inp" value={f.party} placeholder="Naam likho — jaise Ashok ji" onFocus={onPartyFocus} onInput={(e) => { set('party', e.target.value); setSugOpen(true); }} onBlur={() => setTimeout(() => setSugOpen(false), 180)} />
+            {isNative ? <button type="button" class="btn sq" onClick={openPicker} aria-label="Phone book"><Icon name="book" /></button> : null}
+          </div>
+          {sugOpen && (sugg.length || cSugg.length) ? (
             <div class="ac-list">
+              {sugg.length ? <div class="ac-h">Purani parties</div> : null}
               {sugg.map((p) => (
                 <button onMouseDown={(e) => e.preventDefault()} onClick={() => { setF((x) => ({ ...x, party: p.name, phone: p.phone || x.phone, partyPhoto: p.photo || x.partyPhoto })); setSugOpen(false); }}>
                   <Thumb id={p.photo} name={p.name} size={30} round /> <span>{p.name}</span> <span class="muted small">{p.phone}</span>
                 </button>
               ))}
+              {cSugg.length ? <div class="ac-h">📇 Phone book</div> : null}
+              {cSugg.map((c) => (
+                <button onMouseDown={(e) => e.preventDefault()} onClick={() => useContact(c)}>
+                  <Thumb name={c.name} size={30} round /> <span>{c.name}</span> <span class="muted small">{c.number}</span>
+                </button>
+              ))}
             </div>
           ) : null}
         </div>
+        {isNative && cPerm !== 'granted' ? (
+          <button type="button" class="link left" onClick={askContacts}>📇 Phone book se naam dhoondhne ke liye permission do</button>
+        ) : null}
       </Field>
 
       <Field label="Phone number">
@@ -393,6 +439,11 @@ export function OrderForm({ params }) {
       </div>
 
       <KarigarSheet open={kOpen} onClose={() => setKOpen(false)} current={f.karigar} onPick={(k) => { set('karigar', k); setKOpen(false); if (k && f.status === 'new') set('status', 'placed'); }} />
+      <Sheet open={!!multi} onClose={() => setMulti(null)} title="Kaunsa number?">
+        {(multi || []).map((c) => (
+          <button class="wa-opt" onClick={() => { useContact(c); setMulti(null); }}><b>{c.number}</b><span class="muted small">{c.name}</span></button>
+        ))}
+      </Sheet>
       <AddReminderSheet kind={remOpen} onClose={() => setRemOpen(null)} defTime={s.settings.reminderTime} dueDate={f.dueDate} onAdd={(r) => { setF((x) => ({ ...x, reminders: [...(x.reminders || []), r] })); setRemOpen(null); }} />
       <PhotoViewer id={viewer} onClose={() => setViewer(null)} />
     </div>

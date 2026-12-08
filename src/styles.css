@@ -338,6 +338,9 @@ input[type='date'].inp, input[type='time'].inp { min-width: 0; }
 .ac-list button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 12px; border-bottom: 1px solid var(--line); }
 .ac-list button:last-child { border-bottom: 0; }
 .ac-list button span:nth-child(2) { flex: 1; }
+.ac-list { max-height: 340px; overflow-y: auto; }
+.ac-h { font-size: 11.5px; font-weight: 700; letter-spacing: 0.04em; color: var(--ink2); padding: 8px 12px 4px; background: var(--bg); }
+.link.left { text-align: left; align-self: flex-start; }
 
 /* reminders */
 .rem-list { display: flex; flex-direction: column; gap: 6px; }
